@@ -23,6 +23,7 @@ button.ghost{background:#fff;color:var(--acc)}
 #res li{padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
 #res li:last-child{border:0}#res li:hover{background:#f2f6fa}
 #res small{display:block;color:var(--mut)}
+#crumb{font-size:12px;margin-top:12px;line-height:1.8}#crumb a{color:var(--acc);cursor:pointer;text-decoration:underline}#crumb span.cur{font-weight:600}
 .leg{display:flex;align-items:center;gap:6px;font-size:12px;margin:3px 0}
 .sw{width:14px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.25)}
 #msg{font-size:12px;color:var(--mut);margin-top:10px;min-height:18px}
@@ -41,11 +42,13 @@ button.ghost{background:#fff;color:var(--acc)}
   <ul id="res"></ul>
   <label for="prov">Provinsi</label><select id="prov"></select>
   <label for="kab">Kota/Kabupaten</label><select id="kab"></select>
-  <div class="row"><button id="go">Tampilkan desa</button><button id="clr" class="ghost">Bersihkan</button></div>
+  <label for="kec">Kecamatan</label><select id="kec"><option value="">Semua kecamatan</option></select>
+  <div class="row"><button id="go">Tampilkan</button><button id="clr" class="ghost">Bersihkan</button></div>
   <label for="mode">Warna poligon</label>
-  <select id="mode"><option value="kec">Per kecamatan</option><option value="st">Status validasi kode pos</option></select>
+  <select id="mode"><option value="kec">Warna berbeda tiap wilayah</option><option value="st">Status validasi kode pos</option></select>
+  <div id="crumb"></div>
   <div id="legend" style="margin-top:8px"></div>
-  <div id="msg">Zoom ke suatu area (zoom 10 ke atas) dan desa akan dimuat otomatis.</div>
+  <div id="msg">Klik titik biru (kab/kota) untuk melihat kecamatan, lalu klik kecamatan untuk melihat desa/kelurahan.</div>
   <div class="note">Batas wilayah berasal dari repositori terbuka cahyadsn/wilayah_boundaries (poligon disederhanakan, pihak ketiga). Hanya untuk visualisasi internal, bukan batas hukum. Kode pos dari Pos Indonesia, lihat status validasinya sebelum dipakai untuk alamat resmi.</div>
  </div>
  <div id="map"></div>
@@ -56,47 +59,65 @@ const ST={1:['Cocok nama (kode pos Pos Indonesia)','#2e9d57'],3:['Nama mirip, ce
 const map=L.map('map',{preferCanvas:true,zoomSnap:.5}).setView([-2.5,118],5);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
 const $=id=>document.getElementById(id), msg=t=>$('msg').textContent=t;
-let IDX=[],SEARCH=null,KAB={};const loaded={},loading={};let overview=L.layerGroup().addTo(map);
-function hue(s){let h=0;for(const c of s||'')h=(h*31+c.charCodeAt(0))>>>0;return `hsl(${h%360},55%,58%)`}
-function color(p){return $('mode').value==='st'?(ST[p.st]||['','#999'])[1]:hue(p.kec)}
+let IDX=[],SEARCH=null,KAB={};const KELC={},KECC={};
+const overview=L.layerGroup().addTo(map), work=L.layerGroup().addTo(map);
+let cur={kab:null,kec:null},token=0;
+function hue(s){let h=0;for(const c of String(s||''))h=(h*31+c.charCodeAt(0))>>>0;return `hsl(${h%360},55%,58%)`}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function dcolor(p){return $('mode').value==='st'?(ST[p.st]||['','#999'])[1]:hue(p.k)}
+function dstyle(f){return{color:'#333',weight:.8,fillColor:dcolor(f.properties),fillOpacity:.55}}
 function popup(p,kab){const [lab]=ST[p.st]||['-'];return `<div class="pop"><b>${esc(p.n)}</b><table>
 <tr><td>Kecamatan</td><td>${esc(p.kec)}</td></tr><tr><td>Kota/Kab.</td><td>${esc(kab.nama)}</td></tr><tr><td>Provinsi</td><td>${esc(kab.prov)}</td></tr>
 <tr><td>Kode pos</td><td><b>${esc(p.kp)||'(belum ada, verifikasi manual)'}</b></td></tr><tr><td>Kode wilayah</td><td>${esc(p.k)}</td></tr><tr><td>Validasi</td><td>${esc(lab)}</td></tr></table></div>`}
-function legend(){const m=$('mode').value;$('legend').innerHTML=m==='st'?[1,3,4,5].map(k=>`<div class="leg"><span class="sw" style="background:${ST[k][1]}"></span>${ST[k][0]}</div>`).join(''):'<div class="leg">Warna berbeda untuk tiap kecamatan.</div>'}
-function restyle(){Object.values(loaded).forEach(l=>l.eachLayer(x=>x.setStyle(style(x.feature))));legend()}
-function style(f){return{color:'#333',weight:.7,fillColor:color(f.properties),fillOpacity:.5}}
-async function loadKab(kab,fit){
- if(loaded[kab.kode]){if(fit&&kab.bbox)map.fitBounds([[kab.bbox[1],kab.bbox[0]],[kab.bbox[3],kab.bbox[2]]]);return loaded[kab.kode]}
- if(loading[kab.kode])return loading[kab.kode];
- msg('Memuat '+kab.nama+'...');
- loading[kab.kode]=fetch(`data/kel/${kab.kode}.json`).then(r=>{if(!r.ok)throw 0;return r.json()}).then(g=>{
-  const lyr=L.geoJSON(g,{style,onEachFeature:(f,l)=>{l.bindPopup(()=>popup(f.properties,kab));l.on('mouseover',()=>l.setStyle({weight:2,fillOpacity:.75}));l.on('mouseout',()=>l.setStyle(style(f)))}}).addTo(map);
-  loaded[kab.kode]=lyr;delete loading[kab.kode];msg(`${kab.nama}: ${g.features.length} dari ${kab.total} desa/kelurahan punya batas.`);
-  if(fit)map.fitBounds(lyr.getBounds());return lyr}).catch(()=>{delete loading[kab.kode];msg('Gagal memuat '+kab.nama+'. Pastikan dibuka lewat server (lihat README).')});
- return loading[kab.kode]}
+function legend(){const m=$('mode').value;$('legend').innerHTML=m==='st'&&cur.kec?[1,3,4,5].map(k=>`<div class="leg"><span class="sw" style="background:${ST[k][1]}"></span>${ST[k][0]}</div>`).join(''):''}
+async function getJSON(cache,url,key){if(cache[key])return cache[key];const r=await fetch(url);if(!r.ok)throw 0;return cache[key]=await r.json()}
+function crumb(){const k=cur.kab&&KAB[cur.kab];let h='<a id="c0">Indonesia</a>';
+ if(k){h+=` › ${esc(k.prov)} › `+(cur.kec?`<a id="c1">${esc(k.nama)}</a>`:`<span class="cur">${esc(k.nama)}</span>`)}
+ if(cur.kec){const f=(KECC[cur.kab]||{features:[]}).features.find(x=>x.properties.k===cur.kec);h+=` › <span class="cur">Kec. ${esc(f?f.properties.n:'')}</span>`}
+ $('crumb').innerHTML=h;if($('c0'))$('c0').onclick=home;if($('c1'))$('c1').onclick=()=>showKab(cur.kab,true)}
+function home(){token++;work.clearLayers();cur={kab:null,kec:null};if(!map.hasLayer(overview))overview.addTo(map);map.setView([-2.5,118],5);$('kec').innerHTML='<option value="">Semua kecamatan</option>';crumb();legend();msg('Klik titik biru (kab/kota) untuk melihat kecamatan.')}
+function bounds(g){return L.geoJSON(g).getBounds()}
+async function showKab(kode,fit){const kab=KAB[kode],my=++token;msg('Memuat kecamatan '+kab.nama+'...');
+ let g;try{g=await getJSON(KECC,`data/kec/${kode}.json`,kode)}catch(e){msg('Gagal memuat data. Buka lewat server lokal (lihat README).');return}
+ if(my!==token)return;
+ if(map.hasLayer(overview))map.removeLayer(overview);work.clearLayers();cur={kab:kode,kec:null};
+ const lyr=L.geoJSON(g,{style:f=>({color:'#1f4e78',weight:1.6,fillColor:hue(f.properties.k),fillOpacity:.42}),
+  onEachFeature:(f,l)=>{l.bindTooltip(`Kec. ${esc(f.properties.n)} (${f.properties.nd} desa/kel) - klik untuk melihat desa`,{sticky:true});
+   l.on('mouseover',()=>l.setStyle({weight:3,fillOpacity:.65}));l.on('mouseout',()=>lyr.resetStyle(l));l.on('click',()=>showKec(kode,f.properties.k,true))}}).addTo(work);
+ if(fit!==false)map.fitBounds(lyr.getBounds(),{padding:[20,20]});
+ $('prov').value=kode.slice(0,2);fillKab();$('kab').value=kode;
+ $('kec').innerHTML='<option value="">Semua kecamatan</option>'+g.features.map(f=>`<option value="${f.properties.k}">${esc(f.properties.n)}</option>`).join('');
+ crumb();legend();msg(`${kab.nama}: ${g.features.length} kecamatan. Klik kecamatan untuk melihat desa/kelurahan.`)}
+async function showKec(kab,kec,fit){const my=++token,K=KAB[kab];if(cur.kab!==kab||!KECC[kab])await showKab(kab,false);token=my;
+ msg('Memuat desa/kelurahan...');let kel;try{kel=await getJSON(KELC,`data/kel/${kab}.json`,kab)}catch(e){msg('Gagal memuat data desa.');return}
+ if(my!==token)return;work.clearLayers();cur={kab,kec};
+ const kg=KECC[kab];
+ const ctx=L.geoJSON(kg,{style:f=>f.properties.k===kec?{color:'#c0392b',weight:3,fill:false}:{color:'#1f4e78',weight:1,fillColor:'#8aa4bd',fillOpacity:.12},
+  onEachFeature:(f,l)=>{if(f.properties.k!==kec){l.bindTooltip('Kec. '+esc(f.properties.n),{sticky:true});l.on('click',()=>showKec(kab,f.properties.k,true))}}}).addTo(work);
+ const feats=kel.features.filter(f=>f.properties.k.startsWith(kec+'.'));
+ const lyr=L.geoJSON({type:'FeatureCollection',features:feats},{style:dstyle,onEachFeature:(f,l)=>{l.bindPopup(()=>popup(f.properties,K));
+  l.bindTooltip(esc(f.properties.n),{sticky:true});l.on('mouseover',()=>l.setStyle({weight:2.2,fillOpacity:.8}));l.on('mouseout',()=>l.setStyle(dstyle(f)))}}).addTo(work);
+ if(fit!==false&&feats.length)map.fitBounds(lyr.getBounds(),{padding:[20,20]});
+ $('kec').value=kec;crumb();legend();
+ const kf=kg.features.find(f=>f.properties.k===kec);msg(`Kec. ${kf?kf.properties.n:''}: ${feats.length} dari ${kf?kf.properties.nd:'?'} desa/kelurahan punya batas.`);return lyr}
 function drawOverview(){overview.clearLayers();for(const p of IDX)for(const k of p.kab){if(!k.bbox)continue;k.prov=p.nama;
- const c=L.circleMarker([(k.bbox[1]+k.bbox[3])/2,(k.bbox[0]+k.bbox[2])/2],{radius:4,color:'#fff',weight:1,fillColor:'#1f4e78',fillOpacity:.9}).bindTooltip(k.nama+' ('+k.n+' desa)');
- c.on('click',()=>loadKab(k,true));overview.addLayer(c)}}
-function autoload(){if(map.getZoom()<10){if(!map.hasLayer(overview))overview.addTo(map);return}
- if(map.hasLayer(overview))map.removeLayer(overview);const b=map.getBounds();let n=0;
- for(const p of IDX)for(const k of p.kab){if(!k.bbox||loaded[k.kode]||loading[k.kode])continue;
-  if(k.bbox[0]<=b.getEast()&&k.bbox[2]>=b.getWest()&&k.bbox[1]<=b.getNorth()&&k.bbox[3]>=b.getSouth()&&n<4){n++;loadKab(k,false)}}}
-map.on('moveend',autoload);
+ const c=L.circleMarker([(k.bbox[1]+k.bbox[3])/2,(k.bbox[0]+k.bbox[2])/2],{radius:4,color:'#fff',weight:1,fillColor:'#1f4e78',fillOpacity:.9}).bindTooltip(k.nama);
+ c.on('click',()=>showKab(k.kode,true));overview.addLayer(c)}}
 fetch('data/index.json').then(r=>r.json()).then(d=>{IDX=d;IDX.forEach(p=>p.kab.forEach(k=>{k.prov=p.nama;KAB[k.kode]=k}));
- $('prov').innerHTML=d.map(p=>`<option value="${p.kode}">${esc(p.nama)}</option>`).join('');fillKab();drawOverview();legend()}).catch(()=>msg('Gagal memuat data/index.json. Buka lewat server lokal (lihat README).'));
+ $('prov').innerHTML=d.map(p=>`<option value="${p.kode}">${esc(p.nama)}</option>`).join('');fillKab();drawOverview();legend();crumb()}).catch(()=>msg('Gagal memuat data/index.json. Buka lewat server lokal (lihat README).'));
 function fillKab(){const p=IDX.find(x=>x.kode===$('prov').value);$('kab').innerHTML=p.kab.map(k=>`<option value="${k.kode}">${esc(k.nama)}${k.n<k.total?' *':''}</option>`).join('')}
 $('prov').onchange=fillKab;
-$('go').onclick=()=>loadKab(KAB[$('kab').value],true);
-$('clr').onclick=()=>{Object.keys(loaded).forEach(k=>{map.removeLayer(loaded[k]);delete loaded[k]});msg('Peta dibersihkan.')};
-$('mode').onchange=restyle;
+$('go').onclick=()=>{const kec=$('kec').value;kec&&cur.kab===$('kab').value?showKec(cur.kab,kec,true):showKab($('kab').value,true)};
+$('kec').onchange=()=>{if($('kec').value&&cur.kab)showKec(cur.kab,$('kec').value,true);else if(cur.kab)showKab(cur.kab,true)};
+$('clr').onclick=home;
+$('mode').onchange=()=>{if(cur.kec)showKec(cur.kab,cur.kec,false);else legend()};
 let t=null;$('q').oninput=()=>{clearTimeout(t);t=setTimeout(doSearch,200)};
 async function doSearch(){const q=$('q').value.trim().toLowerCase(),ul=$('res');if(q.length<3){ul.style.display='none';return}
  if(!SEARCH){msg('Memuat indeks pencarian...');SEARCH=await fetch('data/search.json').then(r=>r.json());msg('')}
  const out=[];for(const r of SEARCH){if(r[1].toLowerCase().includes(q)||r[5]===q||r[2].toLowerCase()===q){out.push(r);if(out.length>=25)break}}
  ul.innerHTML=out.map((r,i)=>`<li data-i="${i}">${esc(r[1])}<small>Kec. ${esc(r[2])}, ${esc(r[3])}, ${esc(r[4])} | ${esc(r[5])||'tanpa kode pos'}</small></li>`).join('')||'<li>Tidak ditemukan</li>';
  ul.style.display='block';ul.querySelectorAll('li[data-i]').forEach(li=>li.onclick=async()=>{const r=out[li.dataset.i];ul.style.display='none';
-  const kab=KAB[r[0].slice(0,5)];const lyr=await loadKab(kab,false);if(!lyr)return;
+  const lyr=await showKec(r[0].slice(0,5),r[0].slice(0,8),false);if(!lyr)return;
   lyr.eachLayer(l=>{if(l.feature.properties.k===r[0]){map.fitBounds(l.getBounds(),{maxZoom:15});l.openPopup(l.getBounds().getCenter())}})})}
 </script>
 </body>

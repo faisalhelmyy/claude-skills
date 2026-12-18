@@ -14,12 +14,13 @@ Untuk server perusahaan: unggah seluruh folder ini ke web server statis (Nginx, 
 ## Isi
 - index.html : peta
 - data/index.json : daftar provinsi dan kab/kota beserta kotak batas
+- data/kec/<kode kab/kota>.json : batas kecamatan per kab/kota (hasil gabungan poligon desa, disederhanakan)
 - data/kel/<kode kab/kota>.json : poligon desa per kab/kota (GeoJSON, 514 file)
 - data/search.json : indeks pencarian
 - data/tanpa_poligon.json : 516 kode desa yang batasnya belum tersedia di sumber
 
 ## Cara pakai
-- Zoom ke area (zoom 10 ke atas), desa dimuat otomatis. Klik kotak biru di zoom jauh untuk loncat ke kab/kota.
+- Alur bertingkat: klik titik biru (kab/kota) lalu tampil kecamatan; klik kecamatan lalu tampil desa/kelurahan. Gunakan tautan di bawah peta (Indonesia > Provinsi > Kab/Kota) atau dropdown untuk kembali naik.
 - Cari nama desa/kelurahan, kecamatan, atau kode pos (min. 3 huruf).
 - Klik poligon untuk melihat kecamatan, kode pos, kode wilayah, dan status validasi kode pos.
 - Warna bisa per kecamatan atau per status validasi kode pos.
