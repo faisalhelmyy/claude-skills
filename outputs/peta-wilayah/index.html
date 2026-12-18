@@ -76,8 +76,8 @@ async function loadKab(kab,fit){
   if(fit)map.fitBounds(lyr.getBounds());return lyr}).catch(()=>{delete loading[kab.kode];msg('Gagal memuat '+kab.nama+'. Pastikan dibuka lewat server (lihat README).')});
  return loading[kab.kode]}
 function drawOverview(){overview.clearLayers();for(const p of IDX)for(const k of p.kab){if(!k.bbox)continue;k.prov=p.nama;
- const r=L.rectangle([[k.bbox[1],k.bbox[0]],[k.bbox[3],k.bbox[2]]],{color:'#1f4e78',weight:1,fillOpacity:.04}).bindTooltip(k.nama+' ('+k.n+' desa)');
- r.on('click',()=>loadKab(k,true));overview.addLayer(r)}}
+ const c=L.circleMarker([(k.bbox[1]+k.bbox[3])/2,(k.bbox[0]+k.bbox[2])/2],{radius:4,color:'#fff',weight:1,fillColor:'#1f4e78',fillOpacity:.9}).bindTooltip(k.nama+' ('+k.n+' desa)');
+ c.on('click',()=>loadKab(k,true));overview.addLayer(c)}}
 function autoload(){if(map.getZoom()<10){if(!map.hasLayer(overview))overview.addTo(map);return}
  if(map.hasLayer(overview))map.removeLayer(overview);const b=map.getBounds();let n=0;
  for(const p of IDX)for(const k of p.kab){if(!k.bbox||loaded[k.kode]||loading[k.kode])continue;
